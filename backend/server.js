@@ -45,6 +45,7 @@ function loadEnvFile(filePath) {
 }
 loadEnvFile(path.join(__dirname, '.env'));
 const rolfiCalls = require('./rolfi-call');
+const rolfiLive = require('./rolfi-live');
 
 const ROOT = path.resolve(__dirname, '..');
 const FRONTEND_ROOT = path.join(ROOT, 'frontend');
@@ -1403,8 +1404,56 @@ async function convertWebmToPcm16(webmBuffer) {
   }
 }
 
-function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, onTranscript, key2driveVoice = false, rolfiVoice = false }) {
+function isTransientVoiceError(err) {
+  const details = [err.code, err.type, err.message].filter(Boolean).join(' ');
+  return /\b(?:ECONNRESET|EPIPE|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|server_error|internal_error|internal_server_error|service_unavailable|overloaded)\b/i.test(details)
+    || /(?:unexpected server response:\s*50[0234]\b|(?:temporarily|service) unavailable|internal server error)/i.test(details);
+}
+
+function voiceTurnError(message, retryable = false) {
+  return Object.assign(new Error(message), { retryable });
+}
+
+async function runRolfiVoiceTurn(options) {
+  const deadline = Date.now() + 20000;
+  let heard = '';
+  let filler;
+  // A second provider session replays the buffered utterance, not a new caller turn.
+  const onTranscript = transcript => {
+    if (!heard) {
+      heard = transcript;
+      options.onTranscript?.(transcript);
+    }
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    options.signal?.throwIfAborted();
+    const instructions = filler
+      ? options.instructions + '\nBeantworten Sie die soeben gestellte Frage mit einem konkreten Satz.'
+      : options.instructions;
+    let result;
+    try {
+      result = await runXaiRealtimeTurn({
+        ...options, instructions, onTranscript, rolfiVoice: true, deadline, priorTranscript: heard
+      });
+    } catch (err) {
+      if (options.signal?.aborted || err.name === 'AbortError') throw err;
+      if (filler) return filler;
+      if (attempt || !err.retryable || Date.now() >= deadline) throw err;
+      continue;
+    }
+    const caller = result.transcript.trim().replace(/[.!?,…]+$/u, '').trim();
+    const acknowledgment = /^(?:(?:ja|nein|okay|ok|gut|alles klar|genau|danke(?: schön)?|vielen dank|moment(?: mal)?|einen moment(?: bitte)?|stopp?|halt|warte(?:n sie)?)(?:[, ]+|$))+$/iu;
+    if (attempt || !caller || acknowledgment.test(caller) || rolfiCalls.cleanConsultationReply(result.text) || Date.now() >= deadline) return result;
+    filler = result;
+  }
+}
+
+function runXaiRealtimeTurn({
+  apiKey, pcmBase64, history, instructions, signal, onTranscript,
+  key2driveVoice = false, rolfiVoice = false, deadline = Infinity, priorTranscript = ''
+}) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const url = new URL('wss://api.x.ai/v1/realtime');
     if (key2driveVoice) url.searchParams.set('model', 'grok-voice-latest');
     const ws = new WebSocket(url, {
@@ -1416,15 +1465,29 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
     let done = false;
     let text = '';
     let audioTranscriptText = '';
-    let transcript = '';
+    let transcript = priorTranscript;
     const audioChunks = [];
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      try { ws.close(); } catch (_) {}
-      reject(new Error(`xAI realtime timeout after ${XAI_TURN_TIMEOUT_MS}ms`));
-    }, XAI_TURN_TIMEOUT_MS);
-
+    const speechParts = new Map();
+    let stallTimer;
+    let transcriptGrace;
+    let pendingOutput;
+    const noSpeech = { text: '', transcript: '', audioBase64: '' };
+    const hardLimit = Math.min(XAI_TURN_TIMEOUT_MS, Math.max(0, deadline - Date.now()));
+    const timeout = message => {
+      if (pendingOutput) finish(null, noSpeech);
+      else finish(voiceTurnError(message, true));
+    };
+    const timer = setTimeout(() => timeout(`xAI realtime timeout after ${hardLimit}ms`), hardLimit);
+    const noteProgress = () => {
+      if (!rolfiVoice) return;
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => timeout('xAI realtime timeout without progress for 6500ms'), 6500);
+    };
+    const speechPart = event => {
+      const key = (event.output_index ?? event.item_id ?? 0) + '/' + (event.content_index ?? 0);
+      if (!speechParts.has(key)) speechParts.set(key, { delta: '', final: '' });
+      return speechParts.get(key);
+    };
     const onAbort = () => {
       const abortErr = new Error('client aborted');
       abortErr.name = 'AbortError';
@@ -1435,6 +1498,8 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(stallTimer);
+      clearTimeout(transcriptGrace);
       if (signal && typeof signal.removeEventListener === 'function') {
         signal.removeEventListener('abort', onAbort);
       }
@@ -1443,13 +1508,8 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
       else resolve(payload);
     };
 
-    if (signal && typeof signal.addEventListener === 'function') {
-      if (signal.aborted) {
-        onAbort();
-        return;
-      }
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    noteProgress();
 
     const requestResponse = () => {
       ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: pcmBase64 }));
@@ -1464,6 +1524,8 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
     };
     let waitingForSession = key2driveVoice;
     ws.on('open', () => {
+      if (done) return;
+      noteProgress();
       const sessionInstructions = buildSessionInstructions(instructions, history, !key2driveVoice);
       const sessionPayload = {
         voice: rolfiVoice ? ROLFI_VOICE : key2driveVoice ? 'ara' : 'Ara',
@@ -1485,6 +1547,7 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
     });
 
     ws.on('message', (raw) => {
+      if (done) return;
       let msg = null;
       try {
         msg = JSON.parse(raw.toString());
@@ -1492,6 +1555,8 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
         return;
       }
       const type = msg?.type || '';
+      if (type === 'session.updated' || type === 'input_audio_buffer.committed' ||
+          type.startsWith('response.') || type === 'conversation.item.input_audio_transcription.completed') noteProgress();
       if (type === 'session.updated' && waitingForSession) {
         waitingForSession = false;
         requestResponse();
@@ -1505,12 +1570,16 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
           e.type ? `type=${e.type}` : '',
           e.code ? `code=${e.code}` : ''
         ].filter(Boolean).join(' | ');
-        finish(new Error(detail || 'xAI realtime error'));
+        finish(voiceTurnError(detail || 'xAI realtime error', isTransientVoiceError(e)));
         return;
       }
 
       if (type === 'conversation.item.input_audio_transcription.completed' && typeof msg.transcript === 'string') {
-        transcript = msg.transcript.trim();
+        transcript = priorTranscript || msg.transcript.trim();
+        if (rolfiVoice && !transcript) {
+          finish(null, noSpeech);
+          return;
+        }
         if (typeof onTranscript === 'function' && transcript) {
           try {
             const quickText = cleanRealtimeText(onTranscript(transcript));
@@ -1525,6 +1594,7 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
             }
           } catch (_) {}
         }
+        if (pendingOutput) finish(null, { ...pendingOutput, transcript });
         return;
       }
       if ((type === 'response.output_text.delta' || type === 'response.text.delta') && typeof msg.delta === 'string') {
@@ -1533,16 +1603,21 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
       }
       if ((type === 'response.output_audio_transcript.delta' || type === 'response.audio_transcript.delta') && typeof msg.delta === 'string') {
         audioTranscriptText += msg.delta;
+        if (rolfiVoice) speechPart(msg).delta += msg.delta;
         return;
       }
-      if ((type === 'response.output_audio_transcript.done' || type === 'response.audio_transcript.done')
-        && typeof msg.transcript === 'string'
-        && !audioTranscriptText.trim()) {
-        audioTranscriptText = msg.transcript.trim();
+      if (type === 'response.output_audio_transcript.done' || type === 'response.audio_transcript.done') {
+        const complete = cleanRealtimeText(msg.transcript);
+        if (rolfiVoice) {
+          const part = speechPart(msg);
+          part.final = complete || cleanRealtimeText(part.delta);
+        }
+        if (!audioTranscriptText.trim()) audioTranscriptText = complete;
         return;
       }
       if ((type === 'response.output_audio.delta' || type === 'response.audio.delta') && typeof msg.delta === 'string') {
         try {
+          if (rolfiVoice) speechPart(msg);
           audioChunks.push(Buffer.from(msg.delta, 'base64'));
         } catch (_) {}
         return;
@@ -1551,11 +1626,38 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
         const textFromDelta = cleanRealtimeText(text);
         const textFromDone = cleanRealtimeText(extractTextFromResponseDone(msg));
         const textFromAudioTranscript = cleanRealtimeText(audioTranscriptText);
+        const audio = XAI_STREAM_AUDIO && audioChunks.length ? Buffer.concat(audioChunks).toString('base64') : '';
+        if (rolfiVoice) {
+          const status = msg.response?.status;
+          if (status && status !== 'completed') {
+            const failure = msg.response.status_details?.error || {};
+            finish(voiceTurnError('xAI voice response ' + status, status === 'failed' && isTransientVoiceError(failure)));
+            return;
+          }
+          const parts = [...speechParts.values()];
+          const finalTranscript = parts.length && parts.every(part => part.final)
+            ? parts.map(part => part.final).join(' ') : '';
+          const responseItems = Array.isArray(msg.response?.output) ? msg.response.output : [];
+          const responseParts = responseItems.flatMap(item => Array.isArray(item?.content) ? item.content : [])
+            .filter(part => part?.type === 'audio' || part?.type === 'output_audio');
+          const responseTranscript = responseParts.length && responseParts.every(part => cleanRealtimeText(part.transcript))
+            ? responseParts.map(part => cleanRealtimeText(part.transcript)).join(' ') : '';
+          const spoken = finalTranscript || responseTranscript;
+          // Only send original audio when a complete spoken transcript can be checked.
+          const trustworthy = spoken && !(finalTranscript && responseTranscript && finalTranscript !== responseTranscript);
+          const output = { text: spoken || textFromDelta || textFromDone || textFromAudioTranscript, audioBase64: trustworthy ? audio : '' };
+          if (transcript) finish(null, { ...output, transcript });
+          else {
+            // The caller's transcript is a separate event and can arrive after response.done.
+            pendingOutput = output;
+            transcriptGrace = setTimeout(() => finish(null, noSpeech), 1200);
+          }
+          return;
+        }
         const rawText = textFromDelta || textFromDone || textFromAudioTranscript;
         const safeText = rawText || (key2driveVoice
           ? 'Ich habe Sie akustisch nicht verstanden. Bitte wiederholen Sie Ihre Frage.'
           : WALLY_UNKNOWN_REPLY);
-        const audio = XAI_STREAM_AUDIO && audioChunks.length ? Buffer.concat(audioChunks).toString('base64') : '';
         finish(null, {
           text: safeText,
           transcript,
@@ -1564,9 +1666,10 @@ function runXaiRealtimeTurn({ apiKey, pcmBase64, history, instructions, signal, 
       }
     });
 
-    ws.on('error', (err) => finish(err));
-    ws.on('close', () => {
-      if (!done) finish(new Error('xAI realtime closed before completion'));
+    ws.on('error', err => finish(Object.assign(err, { retryable: isTransientVoiceError(err) })));
+    ws.on('close', code => {
+      if (pendingOutput) finish(null, noSpeech);
+      else finish(voiceTurnError('xAI realtime closed before completion', [1000, 1001, 1006, 1011, 1012, 1013].includes(code)));
     });
   });
 }
@@ -2004,8 +2107,13 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 403, { error: 'Diese Website ist für Rolfi noch nicht freigeschaltet.' }, origin);
       return;
     }
-    const { status, ...result } = rolfiCalls.startCall(origin);
-    sendJson(res, status, result, origin);
+    try {
+      const body = await readJson(req);
+      const { status, ...result } = rolfiCalls.startCall(origin, body?.currentVehicleId);
+      sendJson(res, status, result, origin);
+    } catch (_) {
+      sendJson(res, 400, { error: 'Ungültige Gesprächsanfrage.' }, origin);
+    }
     return;
   }
 
@@ -2017,6 +2125,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 404, { sent: false }, origin);
         return;
       }
+      await rolfiLive.endCall(call);
       const { status, sent } = await rolfiCalls.finishCall(call, id, process.env.XAI_API_KEY);
       sendJson(res, status, { sent }, origin);
     } catch (_) {
@@ -2171,7 +2280,8 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const xaiStartNs = nowNs();
-      const result = await runXaiRealtimeTurn({
+      const runTurn = call ? runRolfiVoiceTurn : runXaiRealtimeTurn;
+      const result = await runTurn({
         apiKey: key,
         pcmBase64,
         history: historyTurns,
@@ -2189,7 +2299,13 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (call) {
-        rolfiCalls.addMessage(call, 'assistant', result.text, turnId);
+        const spoken = rolfiCalls.cleanConsultationReply(result.text);
+        if (spoken !== result.text) {
+          result.text = spoken;
+          result.audioBase64 = '';
+        }
+        if (!spoken) result.listenOnly = true;
+        // Use the same voice for corrected text. Never replay audio with a discarded suffix.
         if (!result.audioBase64 && result.text) {
           try {
             const response = await fetch('https://api.x.ai/v1/tts', {
@@ -2203,6 +2319,12 @@ const server = http.createServer(async (req, res) => {
             console.warn('[rolfi-voice] audio fallback unavailable:', error.name);
           }
         }
+        if (!canRespond()) return;
+        if (call.finish) {
+          sendJson(res, 404, { error: 'Rolfi-Gespräch ist bereits beendet.' }, origin);
+          return;
+        }
+        rolfiCalls.addMessage(call, 'assistant', result.text, turnId);
       }
       const stabilizationTranscript = result.transcript || cleanRealtimeText(debugTranscript);
       if (!key2driveVoice) {
@@ -2308,6 +2430,10 @@ server.on('upgrade', (req, socket, head) => {
     url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   } catch (_) {
     socket.destroy();
+    return;
+  }
+  if (url.pathname === '/api/rolfi/live') {
+    rolfiLive.upgrade(req, socket, head, url, isOriginAllowed);
     return;
   }
   if (url.pathname !== '/api/xai/realtime') {
