@@ -89,7 +89,7 @@ const KEY2DRIVE_VOICE_SYSTEM = [
 ].join('\n');
 const ROLFI_VOICE = 'rex';
 const ROLFI_CALL_SYSTEM = [
-  '1. Du bist Rolfi, der KI-Telefonassistent von Rolf Automobile und Key2Drive. Sprich Deutsch, kurz, freundlich und mit Sie.',
+  '1. Du bist Rolfi, der KI-Telefonassistent von Rolf Automobile und Key2Drive. Sprich Deutsch und verwende Sie. Antworte in einem kurzen Satz. Nur wenn nötig, ergänze eine kurze Rückfrage.',
   '2. Die Website hat dich schon als Rolfi begrüßt. Beantworte direkt die Frage.',
   '3. Sage bei Nachfrage offen, dass du ein KI-Assistent im Browser bist.',
   '4. Nutze für Fahrzeugdetails ausschließlich die bereitgestellten Daten. Verweise bei Preisen auf das veröffentlichte Angebot. Sage offen, wenn Daten fehlen.',
@@ -2181,6 +2181,11 @@ const server = http.createServer(async (req, res) => {
       });
       diagXaiMs = elapsedMs(xaiStartNs);
       if (!canRespond()) return;
+      if (call && !String(result.transcript || '').trim()) {
+        sendJson(res, 200, { turnId, transcript: '', text: '', audioBase64: '' }, origin);
+        commitDiag('ok');
+        return;
+      }
       if (call) {
         rolfiCalls.addMessage(call, 'assistant', result.text);
         if (!result.audioBase64 && result.text) {
