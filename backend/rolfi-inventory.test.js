@@ -176,6 +176,22 @@ test('new corroborated public designation accepted; suspicious model, title disa
     /1234567|Eva|Beispiel|WVW|Geheimer|https:|ignored prose|FAKE12|Telefon:/
   );
 });
+test('source disagreement, model years and free dealer prose are not treated as confirmed specs', () => {
+  const conflicting = { ...row(), make: 'VW', year: 2025 };
+  const malformed = {
+    ...row('20047'),
+    firstRegistration: '',
+    equipment_text:
+      'ID: 20047\nMARKE: Seat\nMODELL: Ibiza\n\nBESCHREIBUNG:\nFARBE: Silber\nGETRIEBE: Automatik'
+  };
+  const [first, second] = snapshot(feed([conflicting, malformed])).rows;
+  assert.equal(first.marke, null);
+  assert.equal(first.modell, null);
+  assert.equal(first.erstzulassungsjahr, 2021);
+  assert.equal(second.erstzulassungsjahr, null);
+  assert.deepEqual(second.grundfarben, []);
+  assert.equal(second.getriebe, null);
+});
 test('source request is fixed and shared; no user words, session or QR ID go to the stock source', async (t) => {
   const net = t.mock.method(globalThis, 'fetch', async (input, opts) => {
     assert.equal(input, 'https://key2drive.de/api/catalog');

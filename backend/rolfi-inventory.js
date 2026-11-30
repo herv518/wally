@@ -233,6 +233,7 @@ function facts(row) {
   const parts = equipmentText.split(/(?:^|\n)AUSSTATTUNG:[ \t]*\r?\n/, 2);
   const fields = new Map();
   for (const line of parts[0].split(/\r?\n/)) {
+    if (!line.trim() || /^BESCHREIBUNG:/i.test(line)) break;
     const match = /^(MARKE|MODELL|GETRIEBE|KATEGORIE|FARBE):[ \t]*(.+)$/.exec(line);
     if (match && !fields.has(match[1])) fields.set(match[1], match[2].trim());
   }
@@ -245,20 +246,21 @@ function facts(row) {
   const make = fields.get('MARKE');
   const model = fields.get('MODELL');
   const brandKey = words(make);
-  const knownBrand = nameIndex.get(brands[brandKey] || brandKey);
+  const matchingMake = Boolean(brandKey) && words(row.make) === brandKey;
+  const knownBrand = matchingMake ? nameIndex.get(brands[brandKey] || brandKey) : null;
   const labelsAgree =
-    words(row.make) === brandKey &&
-    tokenString(row.title).startsWith(' ' + words(make + ' ' + model) + ' ');
+    matchingMake && tokenString(row.title).startsWith(' ' + words(make + ' ' + model) + ' ');
   const approvedModel = labelsAgree ? knownBrand?.models.get(words(model)) : null;
-  const corroborated = words(row.make) === brandKey && confirmedName(row, make, model);
+  const corroborated = matchingMake && confirmedName(row, make, model);
+  const registration = /^(0[1-9]|1[0-2])\/(19|20)\d{2}$/.test(row.firstRegistration)
+    ? row.firstRegistration
+    : null;
   return {
     fahrzeugnummer: listingId(row.id),
     marke: knownBrand?.make || corroborated?.marke || null,
     modell: approvedModel || corroborated?.modell || null,
-    erstzulassung: /^(0[1-9]|1[0-2])\/(19|20)\d{2}$/.test(row.firstRegistration)
-      ? row.firstRegistration
-      : null,
-    erstzulassungsjahr: integer(row.year, 1880, 2100),
+    erstzulassung: registration,
+    erstzulassungsjahr: registration ? Number(registration.slice(-4)) : null,
     kilometer: integer(row.mileage ?? row.km, 0, 5_000_000),
     ps: integer(row.ps, 1, 3000),
     kraftstoff: types.get(words(row.fuel)) || null,
