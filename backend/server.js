@@ -47,6 +47,8 @@ loadEnvFile(path.join(__dirname, '.env'));
 const rolfiCalls = require('./rolfi-call');
 const rolfiLive = require('./rolfi-live');
 const rolfiInventory = require('./rolfi-inventory');
+const rolfiAudio = require('./rolfi-vehicle-audio');
+const vehicleAudio = rolfiAudio.createVehicleAudio();
 
 const ROOT = path.resolve(__dirname, '..');
 const FRONTEND_ROOT = path.join(ROOT, 'frontend');
@@ -2096,10 +2098,32 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       ...corsHeaders(origin),
       'Access-Control-Allow-Methods': 'POST, GET, HEAD, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Headers': url.pathname.startsWith(rolfiAudio.PATH) ? 'Range' : 'Content-Type, Authorization',
       'Access-Control-Max-Age': '86400'
     });
     res.end();
+    return;
+  }
+
+  if (url.pathname.startsWith(rolfiAudio.PATH)) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'Nur das Abrufen einer Fahrzeugvorstellung ist möglich.' }, origin);
+      return;
+    }
+    if (url.search || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
+      sendJson(res, 400, { error: 'Die Fahrzeugvorstellung benötigt nur die Inseratsnummer.' }, origin);
+      return;
+    }
+    const parts = url.pathname.slice(rolfiAudio.PATH.length).split('/');
+    const entry = parts.length > 2 ? { status: 400 } : await vehicleAudio(parts[0], parts[1]);
+    if (entry.status === 200) {
+      rolfiAudio.sendAudio(req, res, entry, corsHeaders(origin));
+    } else {
+      if (entry.retryAfter) res.setHeader('Retry-After', entry.retryAfter);
+      sendJson(res, entry.status, { error: 'Die Fahrzeugvorstellung ist gerade nicht verfügbar.' }, origin);
+    }
     return;
   }
 
