@@ -16,7 +16,38 @@ const formatList = new Intl.ListFormat('de-DE', { type: 'conjunction' });
 const gearboxes = new Set(['Schaltgetriebe', 'Automatik', 'Halbautomatik']);
 
 const vehicleTopics = new Set(['vorstellung', 'daten', 'kilometer', 'leistung', 'preis', 'erstzulassung',
-  'getriebe', 'kraftstoff', 'ausstattung', 'modell', 'bestand', 'alternativen', 'kontakt', 'unbekannt']);
+  'getriebe', 'kraftstoff', 'ausstattung', 'modell', 'baujahr', 'farbe', 'kategorie', 'verbrauch', 'fahrzeug-gewaehlt']);
+const fixedAnswers = new Map([
+  ['begruessung', 'Hallo, hier ist Rolfi, der KI-Assistent von Rolf Automobile. Zu welchem Auto haben Sie eine Frage?'],
+  ['zuhoeren', 'Ja, ich höre Sie.'],
+  ['unbekannt', 'Können Sie die Frage bitte anders formulieren?'],
+  ['fahrzeug-fehlt', 'Welches Auto meinen Sie? Nennen Sie mir das Modell oder die Fahrzeugnummer vom Schild.'],
+  ['fahrzeug-mehrdeutig', 'Dazu gibt es mehrere Fahrzeuge. Welche Fahrzeugnummer steht auf dem Schild?'],
+  ['fahrzeug-kein-treffer', 'Unter dieser Angabe finde ich gerade kein Fahrzeug. Welche Fahrzeugnummer steht auf dem Schild?'],
+  ['daten-fehlen', 'Die Fahrzeugdaten sind gerade nicht erreichbar. Bitte versuchen Sie es gleich noch einmal.'],
+  ['angabe-fehlt', 'Dazu liegt mir keine bestätigte Angabe aus dem Inserat vor.'],
+  ['kein-kontakt', 'Es wird keine Nachricht verschickt.'],
+  ['kontakt', 'Über den E-Mail-Link auf dieser Seite erreichen Sie Marco Machado. Sie können Ihre Nachricht vor dem Senden prüfen.'],
+  ['bestand-filter-unbekannt', 'Für diese Merkmale kann ich die Anzahl der passenden Fahrzeuge nicht verlässlich bestätigen.']
+]);
+// Only canonical, independently published equipment labels may establish a feature.
+// In particular a navigation preparation or an unspecified parking camera is not
+// proof of a built-in navigation system or a rear-facing camera respectively.
+const equipmentTopics = new Map([
+  ['ausstattung-sitzheizung', ['eine Sitzheizung', ['Sitzheizung', 'Sitzheizung hinten']]],
+  ['ausstattung-navigation', ['ein Navigationssystem', ['Navigationssystem']]],
+  ['ausstattung-anhaengerkupplung', ['eine Anhängerkupplung', ['Anhängerkupplung']]],
+  ['ausstattung-rueckfahrkamera', ['eine Rückfahrkamera', ['Rückfahrkamera']]],
+  ['ausstattung-klimaanlage', ['eine Klimaanlage', ['Klimaanlage', 'Klimaautomatik', '2-Zonen-Klimaautomatik', '3-Zonen-Klimaautomatik', '4-Zonen-Klimaautomatik']]],
+  ['ausstattung-tempomat', ['einen Tempomat', ['Tempomat', 'Abstandstempomat']]],
+  ['ausstattung-isofix', ['ISOFIX', ['ISOFIX Kindersitzhalterung', 'Isofix Beifahrersitz']]],
+  ['ausstattung-panoramadach', ['ein Panoramadach', ['Panoramadach']]],
+  ['ausstattung-bluetooth', ['Bluetooth', ['Bluetooth']]],
+  ['ausstattung-standheizung', ['eine Standheizung', ['Standheizung']]],
+  ['ausstattung-einparkhilfe', ['eine Einparkhilfe', ['Einparkhilfe', 'Einparkhilfe Kamera', 'Einparkhilfe Selbstlenkendes System', 'Einparkhilfe Sensoren hinten', 'Einparkhilfe Sensoren vorne', 'Einparkhilfe: 360° Kamera']]],
+  ['ausstattung-carplay', ['Apple CarPlay', ['CarPlay']]],
+  ['ausstattung-android-auto', ['Android Auto', ['Android Auto']]]
+]);
 const stockFilters = new Map([
   ['bestand-diesel', ['kraftstoff', 'Diesel', 'mit Dieselantrieb']],
   ['bestand-benzin', ['kraftstoff', 'Benzin', 'mit Benzinantrieb']],
@@ -26,8 +57,8 @@ const stockFilters = new Map([
   ['bestand-automatik', ['getriebe', 'Automatik', 'mit Automatikgetriebe']],
   ['bestand-schaltgetriebe', ['getriebe', 'Schaltgetriebe', 'mit Schaltgetriebe']]
 ]);
-const generalTopics = new Set(['bestand', 'alternativen', 'kontakt', 'unbekannt', 'bestand-filter-unbekannt', ...stockFilters.keys()]);
-for (const topic of generalTopics) vehicleTopics.add(topic);
+const generalTopics = new Set(['bestand', 'alternativen', ...fixedAnswers.keys(), ...stockFilters.keys()]);
+for (const topic of [...generalTopics, ...equipmentTopics.keys()]) vehicleTopics.add(topic);
 const months = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
 function vehicleName(car) {
@@ -47,18 +78,33 @@ function details(car, greeting) {
 }
 
 function spokenAnswer(topic, data) {
+  if (fixedAnswers.has(topic)) return fixedAnswers.get(topic);
   const car = data.fahrzeug;
+  const feature = equipmentTopics.get(topic);
+  if (feature) {
+    const [label, acceptable] = feature;
+    const listed = car.ausstattung.find(value => acceptable.includes(value));
+    return listed ? 'Ja, im Inserat ist „' + listed + '“ aufgeführt.' :
+      'Ob der Wagen ' + label + ' hat, geht aus den geprüften Ausstattungsangaben nicht hervor.';
+  }
   switch (topic) {
     case 'vorstellung': return details(car, true).trim();
     case 'daten': return details(car, false);
+    case 'fahrzeug-gewaehlt': return 'Sie meinen ' + (vehicleName(car) ? 'den ' + vehicleName(car) : 'Fahrzeug ' + car.fahrzeugnummer) + '. Was möchten Sie wissen?';
+    case 'verbrauch': return 'Zum Verbrauch dieses Fahrzeugs liegt mir kein bestätigter Wert vor.';
+    case 'farbe': return car.grundfarben?.length ? 'Als Farbe ist ' + formatList.format(car.grundfarben) + ' angegeben.' : 'Die Farbe ist im Inserat nicht bestätigt.';
+    case 'kategorie': return car.kategorie && car.kategorie !== 'Sonstige' ? 'Das Fahrzeug ist als ' + car.kategorie + ' inseriert.' : 'Die Karosserieform ist im Inserat nicht näher angegeben.';
     case 'modell': return car.modell ? 'Das ist der ' + vehicleName(car) + '.' : 'Die genaue Modellbezeichnung kann ich für dieses Inserat gerade nicht bestätigen.';
     case 'kilometer': return Number.isSafeInteger(car.kilometer) ? 'Der Wagen hat ' + formatNumber.format(car.kilometer) + ' Kilometer auf dem Tacho.' : 'Zum Kilometerstand liegt mir gerade keine bestätigte Angabe vor.';
     case 'leistung': return Number.isSafeInteger(car.ps) ? 'Der Motor leistet ' + formatNumber.format(car.ps) + ' PS.' : 'Zur Motorleistung liegt mir gerade keine bestätigte Angabe vor.';
     case 'preis': return Number.isSafeInteger(car.preis_eur) ? 'Der veröffentlichte Angebotspreis beträgt ' + formatNumber.format(car.preis_eur) + ' Euro.' : 'Einen bestätigten Preis habe ich gerade nicht vorliegen. Bitte sehen Sie im verlinkten Fahrzeugangebot nach.';
+    case 'baujahr':
     case 'erstzulassung': {
-      if (!car.erstzulassung) return 'Zur Erstzulassung ist im Inserat kein bestätigtes Datum angegeben.';
+      const baujahr = topic === 'baujahr' ? 'Das genaue Baujahr ist nicht bestätigt.' : '';
+      if (!car.erstzulassung) return baujahr || 'Zur Erstzulassung ist im Inserat kein bestätigtes Datum angegeben.';
       const [month, year] = car.erstzulassung.split('/');
-      return 'Die Erstzulassung war im ' + months[Number(month) - 1] + ' ' + year + '.';
+      const registration = 'Die Erstzulassung war im ' + months[Number(month) - 1] + ' ' + year + '.';
+      return [baujahr, registration].filter(Boolean).join(' ');
     }
     case 'getriebe': return gearboxes.has(car.getriebe) ? 'Der Wagen fährt mit ' + car.getriebe + '.' : 'Die Art des Getriebes ist im Inserat nicht bestätigt.';
     case 'kraftstoff': return car.kraftstoff ? 'Als Antrieb ist ' + car.kraftstoff + ' angegeben.' : 'Zum Antrieb ist im Inserat keine bestätigte Angabe hinterlegt.';
@@ -68,9 +114,6 @@ function spokenAnswer(topic, data) {
       const names = [...new Set(data.beispiele.map(vehicleName))].filter(Boolean).slice(0, 2);
       return names.length ? 'Im aktuellen Bestand finden Sie zum Beispiel ' + formatList.format(names) + '.' : 'Im aktuellen Bestand habe ich gerade kein weiteres bestätigtes Beispiel gefunden.';
     }
-    case 'kontakt': return 'Über den E-Mail-Link auf dieser Seite erreichen Sie Marco Machado. Sie können Ihre Nachricht vor dem Senden prüfen.';
-    case 'bestand-filter-unbekannt': return 'Für die angefragten Merkmale kann ich die Anzahl der passenden Fahrzeuge gerade nicht verlässlich bestätigen.';
-    case 'unbekannt': return car ? 'Sie können mich zum Beispiel nach Kilometerstand, Motorleistung oder Ausstattung dieses Fahrzeugs fragen.' : 'Ich kann Ihnen sagen, wie viele Fahrzeuge Rolf Automobile online anbietet, und Ihnen Beispiele nennen.';
   }
 }
 
@@ -122,20 +165,22 @@ function createVehicleAudio({ facts = publicFacts, stockLookup = lookup, synthes
 
   return async function vehicleAudio(id, requestedTopic) {
     const general = id === 'bestand';
-    const topic = requestedTopic === undefined ? (general ? 'bestand' : 'vorstellung') : requestedTopic;
+    const topic = requestedTopic === undefined ? (general ? 'begruessung' : 'vorstellung') : requestedTopic;
     if ((!general && !listingId(id)) || !(general ? generalTopics : vehicleTopics).has(topic) ||
-        (requestedTopic !== undefined && topic === 'vorstellung')) return { status: 400 };
+        (requestedTopic !== undefined && ['vorstellung', 'begruessung'].includes(topic))) return { status: 400 };
     let record;
-    try {
-      const query = new URLSearchParams({ source: 'key2drive' });
-      if (!general) query.set('id', id);
-      if (topic === 'alternativen') query.set('ansicht', 'alternativen');
-      record = await facts(query);
-    } catch {
-      return { status: 503 };
+    if (!general || !fixedAnswers.has(topic)) {
+      try {
+        const query = new URLSearchParams({ source: 'key2drive' });
+        if (!general) query.set('id', id);
+        if (topic === 'alternativen') query.set('ansicht', 'alternativen');
+        record = await facts(query);
+      } catch {
+        return { status: 503 };
+      }
+      if (record.status !== 200) return { status: record.status };
+      if (!general && topic !== 'alternativen' && record.body.fahrzeug?.fahrzeugnummer !== id) return { status: 503 };
     }
-    if (record.status !== 200) return { status: record.status };
-    if (!general && topic !== 'alternativen' && record.body.fahrzeug?.fahrzeugnummer !== id) return { status: 503 };
     let text;
     const filter = stockFilters.get(topic);
     if (filter) {
@@ -148,7 +193,7 @@ function createVehicleAudio({ facts = publicFacts, stockLookup = lookup, synthes
       const number = count === 1 ? 'ein Fahrzeug' : formatNumber.format(count) + ' Fahrzeuge';
       text = 'Rolf Automobile bietet aktuell ' + number + ' ' + label + ' an.';
     } else {
-      text = spokenAnswer(topic, record.body);
+      text = spokenAnswer(topic, record?.body);
     }
     if (text.length > MAX_TEXT) return { status: 503 };
     const key = createHash('sha256').update(text).digest('hex');

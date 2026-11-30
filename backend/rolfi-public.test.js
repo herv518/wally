@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { publicFacts } = require('./rolfi-inventory');
 
-test('public buttons return bounded vehicle facts for the current catalog', async t => {
+test('public vehicle facts and local selection only expose confirmed current listings', async t => {
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   function row(id, make, model) {
@@ -20,7 +20,7 @@ test('public buttons return bounded vehicle facts for the current catalog', asyn
       generated_at: new Date(now).toISOString(), items: vehicles, total: vehicles.length, count: vehicles.length }) };
   });
   const ask = suffix => publicFacts(new URLSearchParams('source=key2drive' + suffix));
-  for (const suffix of ['&id=', '&id=x', '&id=1&id=2', '&ansicht=nachricht', '&text=frei']) {
+  for (const suffix of ['&id=', '&id=x', '&id=1&id=2', '&ansicht=nachricht', '&text=frei', '&id=1&ansicht=fahrzeugliste']) {
     assert.equal((await ask(suffix)).status, 400);
   }
   assert.equal(net.mock.callCount(), 0);
@@ -38,6 +38,11 @@ test('public buttons return bounded vehicle facts for the current catalog', asyn
   assert.equal(general.body.marke, null);
   assert.deepEqual(Object.keys(general.body.beispiele[0]).sort(),
     ['fahrzeugnummer','marke','modell','kilometer','erstzulassung'].sort());
+  const selection = await ask('&ansicht=fahrzeugliste');
+  assert.equal(selection.body.stand, summary.body.stand);
+  assert.equal(selection.body.fahrzeuge.length, summary.body.anzahl);
+  assert.deepEqual(selection.body.fahrzeuge[0], { fahrzeugnummer: '1', marke: 'Seat', modell: 'Ibiza' });
+  assert.doesNotMatch(JSON.stringify(selection.body), /Freitext-Testmarker|mileage|description|url/);
   assert.equal(missing.status, 404);
   assert.equal(net.mock.callCount(), 1);
 
@@ -49,6 +54,14 @@ test('public buttons return bounded vehicle facts for the current catalog', asyn
   assert.equal((await ask('&id=2&ansicht=alternativen')).status, 404);
 
   now += 60_001;
+  vehicles = [row('1','Seat','Ibiza'), row('2','Seat','Ibiza')];
+  const similar = (await ask('&ansicht=fahrzeugliste')).body;
+  assert.deepEqual(similar.fahrzeuge.map(v => [v.fahrzeugnummer, v.modell]), [['1','Ibiza'], ['2','Ibiza']]);
+  now += 60_001;
+  vehicles = Array.from({ length: 1001 }, (_, i) => row(String(i + 1), 'Seat', 'Ibiza'));
+  assert.equal((await ask('&ansicht=fahrzeugliste')).status, 503);
+  now += 60_001;
   stale = true;
   await assert.rejects(ask('&id=1'), /Incomplete public inventory/);
+  await assert.rejects(ask('&ansicht=fahrzeugliste'), /Incomplete public inventory/);
 });

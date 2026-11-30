@@ -6,7 +6,7 @@ const { createVehicleAudio, synthesizeRex, sendAudio } = require('./rolfi-vehicl
 
 const car = { fahrzeugnummer: '20044', marke: 'Seat', modell: 'Ibiza', kilometer: 17800, ps: 95,
   getriebe: 'Schaltgetriebe', kraftstoff:'Benzin', erstzulassung:'04/2022', preis_eur: null,
-  ausstattung:['Sitzheizung', 'Tempomat', 'USB', 'Elektrische Sitzeinstellung'], freitext:'PRIVATER-MARKER' };
+  grundfarben:['Silber'], kategorie:'Limousine', ausstattung:['Sitzheizung', 'Tempomat', 'USB', 'Elektrische Sitzeinstellung'], freitext:'PRIVATER-MARKER' };
 const bytes = Buffer.from('ID3fake-test');
 function stock(params) {
   assert.deepEqual([...params.keys()].filter(k => !['id', 'source', 'ansicht'].includes(k)), []);
@@ -31,7 +31,8 @@ test('only published vehicle facts and enumerated topics reach the Rex service',
   for (const [topic, fragment] of Object.entries({ daten: '95 PS', kilometer: '17.800', leistung: '95 PS',
     preis: 'bestätigten Preis', erstzulassung: 'April 2022', getriebe:'Schaltgetriebe', kraftstoff:'Benzin',
     ausstattung:'Sitzheizung', modell: 'Seat Ibiza', bestand:'3 Fahrzeuge', alternativen: 'Opel Corsa und VW Golf',
-    kontakt:'Marco Machado', unbekannt: 'Ausstattung' })) {
+    kontakt:'Marco Machado', unbekannt: 'anders formulieren', 'fahrzeug-gewaehlt':'den Seat Ibiza', baujahr:'April 2022',
+    farbe:'Silber', kategorie:'Limousine', verbrauch:'kein bestätigter Wert', 'ausstattung-sitzheizung':'Sitzheizung', 'ausstattung-bluetooth':'Ob der Wagen Bluetooth hat' })) {
     const result = await audio('20044', topic);
     assert.ok(result.text.includes(fragment), result.text);
     assert.doesNotMatch(result.text, /PRIVAT|Elektrische Sitzeinstellung/);
@@ -39,6 +40,37 @@ test('only published vehicle facts and enumerated topics reach the Rex service',
   for (const topic of [undefined, 'bestand', 'alternativen', 'kontakt', 'unbekannt']) {
     assert.equal((await audio('bestand', topic)).status, 200);
   }
+});
+
+test('greetings and clarifications do not enumerate stock or replace missing answers with a capability list', async () => {
+  const audio = createVehicleAudio({facts:stock, synthesize:async () => bytes});
+  const offline = createVehicleAudio({facts:async () => { throw Error('offline'); }, synthesize:async () => bytes});
+  const expected = {'fahrzeug-fehlt':'Modell oder die Fahrzeugnummer','fahrzeug-mehrdeutig':'mehrere Fahrzeuge',
+    'fahrzeug-kein-treffer':'kein Fahrzeug', 'zuhoeren':'ich höre Sie', 'daten-fehlen':'nicht erreichbar',
+    'angabe-fehlt':'keine bestätigte Angabe', 'kein-kontakt':'keine Nachricht', 'unbekannt':'anders formulieren'};
+  for (const [topic, phrase] of Object.entries(expected)) {
+    for (const result of [await offline('bestand',topic), await audio('20044',topic)]) {
+      assert.equal(result.status,200);
+      assert.ok(result.text.includes(phrase),result.text);
+      assert.doesNotMatch(result.text,/wie viele|\b3\b|Beispiele nennen|Kilometerstand, Motorleistung/i);
+    }
+  }
+  assert.match((await offline('bestand')).text,/Zu welchem Auto/);
+  assert.equal((await offline('20044','kilometer')).status,503);
+  assert.match((await audio('bestand','bestand')).text,/3 Fahrzeuge/);
+  assert.equal((await audio('bestand','fahrzeug-gewaehlt')).status,400);
+  assert.equal((await audio('bestand','begruessung')).status,400);
+  assert.equal((await audio('20044','ausstattung-private-eingabe')).status,400);
+});
+
+test('related factory options do not establish an unlisted feature', async () => {
+  const different = { ...car, ausstattung:['Navigationsvorbereitung','Einparkhilfe Kamera','Abstandstempomat','Isofix Beifahrersitz','CarPlay'] };
+  const audio = createVehicleAudio({facts:()=>({status:200,body:{fahrzeug:different}}), synthesize:async () => bytes});
+  assert.match((await audio('20044','ausstattung-navigation')).text, /^Ob der Wagen ein Navigationssystem/);
+  assert.match((await audio('20044','ausstattung-rueckfahrkamera')).text,/^Ob der Wagen eine Rückfahrkamera/);
+  assert.match((await audio('20044','ausstattung-tempomat')).text,/Ja.+Abstandstempomat/);
+  assert.match((await audio('20044','ausstattung-isofix')).text,/Ja.+Isofix Beifahrersitz/);
+  assert.match((await audio('20044','ausstattung-carplay')).text,/Ja.+CarPlay/);
 });
 
 test('filtered totals use backend-confirmed matching counts; uncertain filters never quote total stock', async () => {

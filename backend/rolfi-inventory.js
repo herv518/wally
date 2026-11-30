@@ -4,6 +4,7 @@ const CATALOG_URL = 'https://key2drive.de/api/catalog';
 const CACHE_MS = 60_000;
 const FETCH_TIMEOUT_MS = 7_500;
 const MAX_RETURNED = 4;
+const MAX_PUBLIC_LISTINGS = 1000;
 const LISTING_ID = /^\d{1,12}$/;
 const clarifyScope = Object.freeze({
   status: 'zaehlumfang_unklar',
@@ -13,8 +14,8 @@ const equipmentNames = [
   'ABS|Abstandstempomat|Abstandswarner|Adaptives Fahrwerk|Adaptives Kurvenlicht|Airbag|Airbag hinten|Alarmanlage|Allradantrieb|Allwetterreifen|Ambiente Licht|Android Auto|Anhängerkupplung|Anhängerrangierassistent|Armlehne|Ausparkassistent',
   'Beheizbare Frontscheibe|Beheizbares Lenkrad|Beifahrer-Airbag|Berganfahrassistent|Blendfreies Fernlicht|Bluetooth|Bordcomputer|CD Spieler|CarPlay|DAB-Radio|E10 geeignet|ESP|Einparkhilfe|Einparkhilfe Kamera|Einparkhilfe Selbstlenkendes System|Einparkhilfe Sensoren hinten|Einparkhilfe Sensoren vorne|Einparkhilfe: 360° Kamera',
   'El. Wegfahrsperre|El. verstellbare Sitze|Elektr. Seitenspiegel anklappbar|Elektrische Heckklappe|Elektrische Sitzeinstellung|Elektronische Parkbremse|Fahrbereit|Fernlichtassistent|Freisprecheinrichtung|Garantie|Gepäckraumabtrennung|Geschwindigkeitsbegrenzungsanlage|Getönte Scheiben|HU & AU neu|Head-up Display',
-  'ISOFIX Kindersitzhalterung|Induktionsladen für Smartphones|Innenspiegel automatisch abblendend|Isofix Beifahrersitz|Kindersitzbefestigung|Kopfairbag|Kurvenlicht|LED-Scheinwerfer|LED-Tagfahrlicht|Lederausstattung|Lederlenkrad|Leichtmetallfelgen|Lichtsensor|Lordosenstütze|Luftfederung|MP3 Schnittstelle|Massagesitze|Multifunktionslenkrad|Musikstreaming integriert|Müdigkeitswarnsystem',
-  'Navigationssystem|Navigationsvorbereitung|Nebelscheinwerfer|Nichtraucherfahrzeug|Notbremsassistent|Notrad|Notrufsystem|Pannenkit|Panoramadach|Partikelfilter|Radio/CD|Radio/Kassette|Regensensor|Reifendruckkontrollsystem|Schaltwippen|Scheckheftgepflegt|Scheinwerferreinigungsanlage|Schiebetür|Schlüssellose Zentralverriegelung',
+  'ISOFIX Kindersitzhalterung|Induktionsladen für Smartphones|Innenspiegel automatisch abblendend|Isofix Beifahrersitz|Kindersitzbefestigung|Klimaanlage|Klimaautomatik|2-Zonen-Klimaautomatik|3-Zonen-Klimaautomatik|4-Zonen-Klimaautomatik|Kopfairbag|Kurvenlicht|LED-Scheinwerfer|LED-Tagfahrlicht|Lederausstattung|Lederlenkrad|Leichtmetallfelgen|Lichtsensor|Lordosenstütze|Luftfederung|MP3 Schnittstelle|Massagesitze|Multifunktionslenkrad|Musikstreaming integriert|Müdigkeitswarnsystem',
+  'Navigationssystem|Navigationsvorbereitung|Nebelscheinwerfer|Nichtraucherfahrzeug|Notbremsassistent|Notrad|Notrufsystem|Pannenkit|Panoramadach|Partikelfilter|Radio/CD|Radio/Kassette|Regensensor|Reifendruckkontrollsystem|Rückfahrkamera|Schaltwippen|Scheckheftgepflegt|Scheinwerferreinigungsanlage|Schiebetür|Schlüssellose Zentralverriegelung',
   'Seitenairbag|Servolenkung|Sitzbelüftung|Sitze Memory-Funktion|Sitzheizung|Sitzheizung hinten|Skisack|Sommerreifen|Soundsystem|Spoiler|Sportfahrwerk|Sportpaket|Sportsitze|Sprachsteuerung|Spurhalteassistent|Stahlfelgen|Standheizung|Start/Stop-Automatik|Tagfahrlicht|Tempomat|Totwinkel-Assistent|Touchscreen|Traktionskontrolle|Tuner oder Radio|UNFALLFREI|USB|Verkehrszeichenerkennung|Volldigitales Kombiinstrument|W-Lan / Wifi Hotspot|Winterpaket|Winterreifen|Zentralverriegelung|Zentralverriegelung mit Funkfernbedienung|elektrische Seitenspiegel|teilb. Rücksitzbank'
 ]
   .join('|')
@@ -320,11 +321,20 @@ async function publicFacts(params) {
   const view = params.get('ansicht');
   const allowed = ['source', 'id', 'ansicht'];
   if ([...params.keys()].some(key => !allowed.includes(key) || params.getAll(key).length !== 1) ||
-      (id !== null && !listingId(id)) || (view !== null && view !== 'alternativen')) {
+      (id !== null && !listingId(id)) || (view !== null && !['alternativen', 'fahrzeugliste'].includes(view)) ||
+      (view === 'fahrzeugliste' && id !== null)) {
     return { status: 400, body: { source: 'key2drive', error: 'Ungültige Fahrzeugabfrage.' } };
   }
   const stock = await readStock();
   const base = { source: 'key2drive', stand: stock.stand, anzahl: stock.rows.length };
+  if (view === 'fahrzeugliste') {
+    if (stock.rows.length > MAX_PUBLIC_LISTINGS) {
+      return { status: 503, body: { source: 'key2drive', error: 'Die Fahrzeugliste ist für die Auswahl auf dem Gerät zu groß.' } };
+    }
+    // Model names can be identical. Never trim rows or expose the raw offer text.
+    const fahrzeuge = stock.rows.map(({ fahrzeugnummer, marke, modell }) => ({ fahrzeugnummer, marke, modell }));
+    return { status: 200, body: { ...base, fahrzeuge } };
+  }
   const car = id === null ? null : stock.rows.find(row => row.fahrzeugnummer === id);
   if (id !== null && !car) {
     return { status: 404, body: { source: 'key2drive', stand: stock.stand, error: 'Dieses Inserat ist nicht im aktuellen Bestand.' } };
