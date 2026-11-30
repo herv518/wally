@@ -155,7 +155,7 @@ function connect(call, client, key) {
     if (closed || draining || call.liveGreeted || userSpeaking || current) return;
     call.liveGreeted = true;
     send(upstream, { type: 'response.create', response: {
-      instructions: 'Begrüße den Anrufer jetzt einmal kurz, natürlich und auf Deutsch als Rolfi, den KI-Fahrzeugberater von Rolf Automobile. Dann halte inne.'
+      instructions: 'Sprich zur Begrüßung genau diese beiden Sätze und warte dann still: „Hallo, hier ist Rolfi, der KI-Berater von Rolf Automobile. Ihr Anliegen gebe ich als kurze Notiz ans Team weiter.“'
     } });
   }
 
