@@ -42,15 +42,15 @@ http://localhost:8080
 
 ### Key2Drive-Browsergespräch mit Rolfi
 
-Key2Drive startet und beendet das Gespräch über `POST /api/rolfi/start` und
-`POST /api/rolfi/finish`. Die Sprachantworten laufen über `/api/xai/turn`.
-Die Gesprächsnotiz wird beim Beenden aus den serverseitig erkannten
-Gesprächsbeiträgen erstellt.
+Key2Drive startet die Sprachunterhaltung über `POST /api/rolfi/start`. Bei
+`mode: "entertainment"` verbindet sich der Browser mit `/api/rolfi/live`.
+`POST /api/rolfi/end` beendet die Sitzung. Der bisherige Endpunkt
+`/api/rolfi/finish` beendet sie ebenfalls und antwortet mit `sent: false`.
 
-- `ALLOWED_ORIGINS` enthält die Key2Drive-Adresse.
-- `ROLFI_REPORT_URL` verweist auf den Maildienst unter `/internal/rolfi/browser-report`.
-- `ROLFI_REPORT_TOKEN` enthält auf beiden Servern dasselbe Geheimnis.
-- SMTP und `REPORT_EMAIL_TO` werden im Maildienst hinterlegt.
+Der Browser überträgt Sprache in einer laufenden xAI-Verbindung. Der Relay
+erstellt weder eine Gesprächsnotiz noch versendet er Gesprächsinhalte an das
+Autohaus. Für diesen Modus braucht der Dienst `XAI_API_KEY` sowie die
+Key2Drive-Adresse in `ALLOWED_ORIGINS`.
 
 ### Allgemeine Sprachroute
 

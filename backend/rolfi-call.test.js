@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanConsultationReply, upsertUserTranscript, addMessage } = require('./rolfi-call');
+const { cleanConsultationReply, startCall, getCall, endCall } = require('./rolfi-call');
 
 test('a factual answer ends after the fact across common handoff variants', () => {
   for (const ending of [
@@ -16,7 +16,7 @@ test('a factual answer ends after the fact across common handoff variants', () =
 
 test('specific follow-ups, quoted phrases and numerical facts keep their wording', () => {
   for (const reply of [
-    '9.535 Kilometer.', 'Welche Rückrufnummer dürfen wir notieren?',
+    '9.535 Kilometer.', 'Lust auf ein kurzes Autoquiz?',
     'Haben Sie dazu noch Fragen zur Anhängelast?',
     'Mit „Das Wort ist an Ihnen“ ist gemeint, dass Sie sprechen können.'
   ]) assert.equal(cleanConsultationReply(reply), reply);
@@ -29,14 +29,22 @@ test('provider segment annotations never repeat or swallow the actual fact', () 
   assert.equal(cleanConsultationReply(tagged), fact);
 });
 
-test('cumulative corrections update the same caller turn in place for the telephone note', () => {
-  const call = { messages: [] };
-  upsertUserTranscript(call, 'Ich wünsche einen Rückruf zur', 'first');
-  addMessage(call, 'assistant', 'Um welches Auto geht es?', 'answer');
-  upsertUserTranscript(call, 'Ich wünsche einen Rückruf zur Probefahrt.', 'first');
-  upsertUserTranscript(call, 'Es geht um den Seat.', 'second');
-  upsertUserTranscript(call, 'Den Seat Ibiza.', 'second');
-  assert.deepEqual(call.messages.map(entry => entry.content), [
-    'Ich wünsche einen Rückruf zur Probefahrt.', 'Um welches Auto geht es?', 'Den Seat Ibiza.'
-  ]);
+test('entertainment calls accept no listing or contact handoff, even on repeated hangup', t => {
+  const network = t.mock.method(globalThis, 'fetch', async () => { throw Error('Unexpected outbound request'); });
+  const origin = 'https://key2drive.de';
+  for (let i = 0; i < 105; i++) {
+    const { id, status, mode } = startCall(origin, '20044');
+    assert.equal(status, 200);
+    assert.equal(mode, 'entertainment');
+    const call = getCall(id, origin);
+    assert.ok(call);
+    assert.equal(getCall(id, 'https://example.org'), null);
+    assert.equal(call.messages, undefined);
+    assert.equal(call.listing, undefined);
+    endCall(call);
+    endCall(call);
+    assert.equal(call.lifetime.signal.aborted, true);
+    assert.equal(getCall(id, origin), null);
+  }
+  assert.equal(network.mock.callCount(), 0);
 });

@@ -2108,8 +2108,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const body = await readJson(req);
-      const { status, ...result } = rolfiCalls.startCall(origin, body?.currentVehicleId);
+      await readJson(req);
+      const { status, ...result } = rolfiCalls.startCall(origin);
       sendJson(res, status, result, origin);
     } catch (_) {
       sendJson(res, 400, { error: 'Ungültige Gesprächsanfrage.' }, origin);
@@ -2117,19 +2117,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/rolfi/finish') {
+  if (req.method === 'POST' && (url.pathname === '/api/rolfi/end' || url.pathname === '/api/rolfi/finish')) {
+    const legacy = url.pathname === '/api/rolfi/finish';
     try {
       const { id } = await readJson(req);
       const call = rolfiCalls.getCall(id, origin);
-      if (!call) {
-        sendJson(res, 404, { sent: false }, origin);
-        return;
-      }
-      await rolfiLive.endCall(call);
-      const { status, sent } = await rolfiCalls.finishCall(call, id, process.env.XAI_API_KEY);
-      sendJson(res, status, { sent }, origin);
+      rolfiCalls.endCall(call);
+      sendJson(res, 200, legacy ? { sent: false } : { ended: true }, origin);
     } catch (_) {
-      sendJson(res, 400, { sent: false }, origin);
+      sendJson(res, 400, legacy ? { sent: false } : { ended: false }, origin);
     }
     return;
   }
@@ -2169,10 +2165,11 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJson(req);
       const call = body.conversationProfile === 'rolfi' ? rolfiCalls.getCall(body.callId, origin) : null;
-      if (body.conversationProfile === 'rolfi' && (!call || call.finish)) {
+      if (body.conversationProfile === 'rolfi' && !call) {
         if (canRespond()) sendJson(res, 404, { error: 'Rolfi-Gespräch ist nicht mehr aktiv.' }, origin);
         return;
       }
+      const voiceSignal = call ? AbortSignal.any([turnAbortController.signal, call.lifetime.signal]) : turnAbortController.signal;
       const key = process.env.XAI_API_KEY || process.env.OPENAI_API_KEY;
       if (!key) {
         if (canRespond()) sendJson(res, 400, { error: 'Missing API key (set XAI_API_KEY in backend env).' }, origin);
@@ -2248,9 +2245,7 @@ const server = http.createServer(async (req, res) => {
         commitDiag('ok');
         return;
       }
-      const quickReplyFromTranscript = call
-        ? (transcript) => { rolfiCalls.addMessage(call, 'user', transcript, turnId); return ''; }
-        : WALLY_FAST_TRANSCRIPT_MODE && !key2driveVoice
+      const quickReplyFromTranscript = WALLY_FAST_TRANSCRIPT_MODE && !key2driveVoice
         ? (transcript) => {
           const deterministic = buildDeterministicReply({
             transcript,
@@ -2271,11 +2266,9 @@ const server = http.createServer(async (req, res) => {
           });
         }
         : null;
-      const instructions = call
-        ? await rolfiCalls.consultationInstructions(call, body.currentVehicleId || body.currentVehicle?.id, body.previousReplyInterrupted === true)
-        : mergedInstructions;
+      const instructions = call ? rolfiCalls.ENTERTAINMENT_INSTRUCTIONS : mergedInstructions;
       if (!canRespond()) return;
-      if (call?.finish) {
+      if (call?.lifetime.signal.aborted) {
         sendJson(res, 404, { error: 'Rolfi-Gespräch ist bereits beendet.' }, origin);
         return;
       }
@@ -2286,7 +2279,7 @@ const server = http.createServer(async (req, res) => {
         pcmBase64,
         history: historyTurns,
         instructions,
-        signal: turnAbortController.signal,
+        signal: voiceSignal,
         onTranscript: quickReplyFromTranscript,
         key2driveVoice,
         rolfiVoice: Boolean(call)
@@ -2312,7 +2305,7 @@ const server = http.createServer(async (req, res) => {
               method: 'POST',
               headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
               body: JSON.stringify({ text: result.text, voice_id: ROLFI_VOICE, language: 'de' }),
-              signal: AbortSignal.any([turnAbortController.signal, AbortSignal.timeout(4500)])
+              signal: AbortSignal.any([voiceSignal, AbortSignal.timeout(4500)])
             });
             if (response.ok) result.audioBase64 = Buffer.from(await response.arrayBuffer()).toString('base64');
           } catch (error) {
@@ -2320,11 +2313,10 @@ const server = http.createServer(async (req, res) => {
           }
         }
         if (!canRespond()) return;
-        if (call.finish) {
+        if (call.lifetime.signal.aborted) {
           sendJson(res, 404, { error: 'Rolfi-Gespräch ist bereits beendet.' }, origin);
           return;
         }
-        rolfiCalls.addMessage(call, 'assistant', result.text, turnId);
       }
       const stabilizationTranscript = result.transcript || cleanRealtimeText(debugTranscript);
       if (!key2driveVoice) {
@@ -2343,6 +2335,7 @@ const server = http.createServer(async (req, res) => {
       commitDiag('ok');
     } catch (err) {
       if (err?.name === 'AbortError' || turnAbortController.signal.aborted) {
+        if (canRespond()) sendJson(res, 410, { error: 'Das Gespräch ist beendet.' }, origin);
         commitDiag('aborted', err?.message || 'aborted');
         return;
       }
