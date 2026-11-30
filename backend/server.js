@@ -2108,8 +2108,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      await readJson(req);
-      const { status, ...result } = rolfiCalls.startCall(origin);
+      const request = await readJson(req);
+      const { status, ...result } = rolfiCalls.startCall(origin, request);
       sendJson(res, status, result, origin);
     } catch (_) {
       sendJson(res, 400, { error: 'Ungültige Gesprächsanfrage.' }, origin);
@@ -2170,6 +2170,10 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const voiceSignal = call ? AbortSignal.any([turnAbortController.signal, call.lifetime.signal]) : turnAbortController.signal;
+      if (call?.mode === 'inventory') {
+        if (canRespond()) sendJson(res, 409, { error: 'Bitte nutzen Sie für die Fahrzeugauskunft das Live-Sprachgespräch.' }, origin);
+        return;
+      }
       const key = process.env.XAI_API_KEY || process.env.OPENAI_API_KEY;
       if (!key) {
         if (canRespond()) sendJson(res, 400, { error: 'Missing API key (set XAI_API_KEY in backend env).' }, origin);

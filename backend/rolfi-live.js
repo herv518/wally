@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 const calls = require('./rolfi-call');
+const inventory = require('./rolfi-inventory');
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
 const live = new WeakSet();
@@ -34,6 +35,9 @@ function connect(call, client, key) {
     perMessageDeflate: false
   });
   const responses = new Map();
+  const requests = new Map();
+  let customerTurn = 0;
+  let clarificationTurn;
   let current;
   let ready = false;
   let closed = false;
@@ -67,6 +71,7 @@ function connect(call, client, key) {
     closed = true;
     clearTimeout(greetTimer);
     clearTimeout(startupTimer);
+    requests.clear();
     call.lifetime.signal.removeEventListener('abort', onEnd);
     live.delete(call);
     if (client.readyState === WebSocket.OPEN) client.close(code);
@@ -84,13 +89,56 @@ function connect(call, client, key) {
     const id = event.response_id || event.response?.id || current?.id || randomUUID();
     let item = responses.get(id);
     if (!item) {
-      item = { id, itemId: '', index: 0, audioBytes: 0, done: false, interrupted: false, truncated: false };
+      item = { id, turn: customerTurn, itemId: '', index: 0, audioBytes: 0, done: false, interrupted: false, truncated: false };
       responses.set(id, item);
       if (responses.size > 8) responses.delete(responses.keys().next().value);
     }
     if (event.item_id || event.item?.id) item.itemId = event.item_id || event.item.id;
     if (Number.isInteger(event.content_index)) item.index = event.content_index;
     return item;
+  }
+
+  // All tools in a response must finish before the voice model continues.
+  async function completeToolTurn(event) {
+    const response = event.response;
+    const voiceResponse = responseFor(event);
+    if (voiceResponse.done) return;
+    voiceResponse.done = true;
+    const batch = requests.get(response.id) || new Map();
+    requests.delete(response.id);
+    for (const item of response.output || []) {
+      if (item.type !== 'function_call' || !item.call_id) continue;
+      const earlier = batch.get(item.call_id);
+      batch.set(item.call_id, {
+        call_id: item.call_id, name: item.name || earlier?.name, arguments: item.arguments || earlier?.arguments
+      });
+    }
+    if (!batch.size) return;
+    const results = await Promise.all([...batch.values()].map(async item => {
+      let result = { status: 'abgebrochen' };
+      if (item.name === inventory.tool.name && response.status === 'completed') {
+        result = clarificationTurn === voiceResponse.turn
+          ? inventory.clarifyScope
+          : await inventory.lookup(call.vehicleId, item.arguments);
+      }
+      return { callId: item.call_id, result };
+    }));
+    const needsClarification = results.some(({ result }) => result.status === inventory.clarifyScope.status);
+    if (needsClarification && voiceResponse.turn === customerTurn) clarificationTurn = customerTurn;
+    for (const { callId, result } of results) {
+      // Other tool calls in this same turn cannot turn an ambiguous reference into a fleet total.
+      const output = needsClarification ? inventory.clarifyScope : result;
+      send(upstream, { type: 'conversation.item.create', item: {
+        type: 'function_call_output', call_id: callId, output: JSON.stringify(output)
+      } });
+    }
+    if (!closed && response.status === 'completed' && !userSpeaking && !voiceResponse.interrupted && voiceResponse.turn === customerTurn) {
+      const message = { type: 'response.create' };
+      if (needsClarification) message.response = {
+        instructions: 'Fragen Sie nur „Welche Fahrzeuge meinen Sie?“ und warten Sie auf die Antwort. Raten Sie weder Gesamtbestand noch Marke, Modell oder Antrieb. Kein weiteres Werkzeug aufrufen.'
+      };
+      send(upstream, message);
+    }
   }
 
   function interrupt(message) {
@@ -116,7 +164,9 @@ function connect(call, client, key) {
     if (closed || call.liveGreeted || userSpeaking || current) return;
     call.liveGreeted = true;
     send(upstream, { type: 'response.create', response: {
-      instructions: 'Begrüßen Sie Ihr Gegenüber genau einmal mit diesen Worten: „Hallo, ich bin Rolfi, der KI-Gesprächspartner von Rolf Automobile. Worüber möchten Sie plaudern?“ Warten Sie dann still.'
+      instructions: call.mode === 'inventory'
+        ? 'Begrüßen Sie Ihr Gegenüber genau einmal kurz als Rolfi, den KI-Gesprächspartner von Rolf Automobile. Bieten Sie Fragen zu den Autos an und warten Sie. Zur allgemeinen Begrüßung kein Werkzeug aufrufen.'
+        : 'Begrüßen Sie Ihr Gegenüber genau einmal mit diesen Worten: „Hallo, ich bin Rolfi, der KI-Gesprächspartner von Rolf Automobile. Worüber möchten Sie plaudern?“ Warten Sie dann still.'
     } });
   }
 
@@ -163,7 +213,9 @@ function connect(call, client, key) {
     try {
       if (closed) return;
       send(upstream, { type: 'session.update', session: {
-        voice: 'rex', instructions: calls.ENTERTAINMENT_INSTRUCTIONS, reasoning: { effort: 'none' },
+        voice: 'rex', instructions: call.mode === 'inventory' ? calls.INVENTORY_INSTRUCTIONS : calls.ENTERTAINMENT_INSTRUCTIONS,
+        ...(call.mode === 'inventory' ? { tools: [inventory.tool] } : {}),
+        reasoning: { effort: 'none' },
         replace: { 'Das Wort ist an Ihnen': ' ', 'Das Wort liegt bei Ihnen': ' ' },
         turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 570 },
         audio: {
@@ -202,6 +254,7 @@ function connect(call, client, key) {
       clearTimeout(greetTimer);
       call.liveGreeted = true;
       userSpeaking = true;
+      customerTurn++;
       if (current && !current.done) current.interrupted = true;
       send(client, { type: 'speech_started', responseId: current?.id || '', itemId: current?.itemId || '' });
       return;
@@ -210,6 +263,21 @@ function connect(call, client, key) {
       userSpeaking = false;
       send(client, { type: 'speech_stopped' });
       return;
+    }
+    if (call.mode === 'inventory') {
+      if (type === 'response.function_call_arguments.done' && event.response_id && event.call_id) {
+        if (!requests.has(event.response_id)) requests.set(event.response_id, new Map());
+        requests.get(event.response_id).set(event.call_id, {
+          call_id: event.call_id, name: event.name, arguments: event.arguments
+        });
+        return;
+      }
+      if (type === 'response.done' && event.response &&
+          (requests.has(event.response.id) || event.response.output?.some(item => item.type === 'function_call'))) {
+        void completeToolTurn(event).catch(() => fail('lookup_failed', 'Die Fahrzeugauskunft ist gerade nicht erreichbar.', true));
+        return;
+      }
+      if (type === 'response.output_item.added' && event.item?.type === 'function_call') return;
     }
     if (type === 'response.created' || type === 'response.output_item.added') {
       current = responseFor(event);

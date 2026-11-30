@@ -52,6 +52,26 @@ erstellt weder eine Gesprächsnotiz noch versendet er Gesprächsinhalte an das
 Autohaus. Für diesen Modus braucht der Dienst `XAI_API_KEY` sowie die
 Key2Drive-Adresse in `ALLOWED_ORIGINS`.
 
+### Vorbereitete Bestandsauskunft
+
+Der Bestandsmodus ist standardmäßig ausgeschaltet. Mit `ROLFI_INVENTORY_ENABLED=true`
+kann ein berechtigter Website-Ursprung `POST /api/rolfi/start` mit
+`{"mode":"inventory","currentVehicleId":"20044"}` aufrufen. Die Inseratsnummer ist optional.
+Der Server bestätigt den Modus mit `mode: "inventory"` und `reports: false`.
+Audio läuft über dieselbe unterbrechbare Live-Verbindung mit der Stimme Rex.
+Bisherige Aufrufe mit leerem Startobjekt behalten den Unterhaltungsmodus.
+
+Für konkrete Angebote erhält das Sprachmodell ein rein lesendes Werkzeug. Der Server
+holt den vollständigen öffentlichen `https://key2drive.de/api/catalog` mit einer festen
+GET-Anfrage, die keine Nutzerworte, Inserats- oder Sitzungsnummer enthält.
+Aus dem Ergebnis bleiben im geteilten RAM-Cache bis zu 60 Sekunden ausschließlich
+ausgewählte Inseratsdaten. Der Server verwirft als veraltet, fehlerhaft oder unvollständig
+gekennzeichnete Ergebnisse. Bei Fahrzeugfragen liefert das Werkzeug belegte Einzelangaben,
+Trefferzahlen oder maximal vier Beispiele pro Abfrage. Je nach Modellanfrage berücksichtigt
+es nur bestätigte Merkmale. Fehlt ein belegter Preis, verweist Rolfi auf das verlinkte Originalinserat.
+Der eigene Bestandsdienst erstellt keine Gesprächsnotiz, versendet keine Nachricht und schreibt keine
+Suchanfragen in seine Protokolle.
+
 ### Allgemeine Sprachroute
 
 - `POST /api/xai/turn`
