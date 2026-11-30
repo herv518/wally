@@ -40,26 +40,23 @@ http://localhost:8080
 
 ## API
 
-### Key2Drive-Browsergespräch mit Rolfi
+### Fahrzeugauskunft auf Key2Drive
 
-Key2Drive startet die Sprachunterhaltung über `POST /api/rolfi/start`. Bei
-`mode: "entertainment"` verbindet sich der Browser mit `/api/rolfi/live`.
-`POST /api/rolfi/end` beendet die Sitzung. Der bisherige Endpunkt
-`/api/rolfi/finish` beendet sie ebenfalls und antwortet mit `sent: false`.
+Die öffentlich bedienbaren Faktenfragen verwenden `GET /api/inventory?source=key2drive`.
+Dieser Abruf liefert Zeitstempel und Anzahl des veröffentlichten Fahrzeugbestands.
+Mit `id` kommen die geprüften Daten eines einzelnen Inserats hinzu. Die feste Ansicht
+`ansicht=alternativen` liefert bis zu drei weitere Angebote. Wenn möglich stammen sie
+von der Marke des angegebenen Fahrzeugs. Ein fehlendes Inserat ergibt HTTP 404,
+eine fehlerhafte Quelle HTTP 503. Für diese Abrufe wird keine Sprachsitzung angelegt.
 
-Der Browser überträgt Sprache in einer laufenden xAI-Verbindung. Der Relay
-erstellt weder eine Gesprächsnotiz noch versendet er Gesprächsinhalte an das
-Autohaus. Für diesen Modus braucht der Dienst `XAI_API_KEY` sowie die
-Key2Drive-Adresse in `ALLOWED_ORIGINS`.
-
-### Vorbereitete Bestandsauskunft
-
-Der Bestandsmodus ist standardmäßig ausgeschaltet. Mit `ROLFI_INVENTORY_ENABLED=true`
+Der frühere Plaudermodus ist beendet. Alte Gesprächsstarts mit leerem Objekt oder
+`mode: "entertainment"` erhalten HTTP 410. Der separate freie Sprachdialog zu
+Fahrzeugen ist standardmäßig deaktiviert. Erst mit `ROLFI_INVENTORY_ENABLED=true`
 kann ein berechtigter Website-Ursprung `POST /api/rolfi/start` mit
-`{"mode":"inventory","currentVehicleId":"20044"}` aufrufen. Die Inseratsnummer ist optional.
-Der Server bestätigt den Modus mit `mode: "inventory"` und `reports: false`.
-Audio läuft über dieselbe unterbrechbare Live-Verbindung mit der Stimme Rex.
-Bisherige Aufrufe mit leerem Startobjekt behalten den Unterhaltungsmodus.
+`{"mode":"inventory","currentVehicleId":"20044"}` aufrufen. Die Inseratsnummer ist
+optional. Der Server bestätigt `mode: "inventory"` und `reports: false`. Dieser
+Modus nutzt `/api/rolfi/live` und die Stimme Rex. `POST /api/rolfi/end` beendet die
+Sitzung. Der ältere Endpunkt `/api/rolfi/finish` meldet weiter `sent: false`.
 
 Für konkrete Angebote erhält das Sprachmodell ein rein lesendes Werkzeug. Der Server
 holt den vollständigen öffentlichen `https://key2drive.de/api/catalog` mit einer festen
@@ -73,10 +70,6 @@ Trefferzahlen oder maximal vier Beispiele pro Abfrage. Je nach Modellanfrage ber
 es nur bestätigte Merkmale. Fehlt ein belegter Preis, verweist Rolfi auf das verlinkte Originalinserat.
 Der eigene Bestandsdienst erstellt keine Gesprächsnotiz, versendet keine Nachricht und schreibt keine
 Suchanfragen in seine Protokolle.
-
-Der öffentliche Abruf `GET /api/inventory?source=key2drive` liefert den Zeitstempel
-und die Anzahl aus derselben Quelle, bei einer Störung HTTP 503. Dieser Abruf
-benötigt weder eine Sprachsitzung noch einen xAI-Aufruf.
 
 ### Allgemeine Sprachroute
 

@@ -315,6 +315,31 @@ async function readStock() {
   return pending;
 }
 
+async function publicFacts(params) {
+  const id = params.get('id');
+  const view = params.get('ansicht');
+  const allowed = ['source', 'id', 'ansicht'];
+  if ([...params.keys()].some(key => !allowed.includes(key) || params.getAll(key).length !== 1) ||
+      (id !== null && !listingId(id)) || (view !== null && view !== 'alternativen')) {
+    return { status: 400, body: { source: 'key2drive', error: 'Ungültige Fahrzeugabfrage.' } };
+  }
+  const stock = await readStock();
+  const base = { source: 'key2drive', stand: stock.stand, anzahl: stock.rows.length };
+  const car = id === null ? null : stock.rows.find(row => row.fahrzeugnummer === id);
+  if (id !== null && !car) {
+    return { status: 404, body: { source: 'key2drive', stand: stock.stand, error: 'Dieses Inserat ist nicht im aktuellen Bestand.' } };
+  }
+  if (view !== 'alternativen') return { status: 200, body: car ? { ...base, fahrzeug: car } : base };
+
+  const others = stock.rows.filter(row => row.fahrzeugnummer !== id && row.marke && row.modell);
+  const sameMake = car?.marke ? others.filter(row => row.marke === car.marke) : [];
+  const selected = sameMake.length ? sameMake : others;
+  const beispiele = selected.slice(0, 3).map(({ fahrzeugnummer, marke, modell, kilometer, erstzulassung }) =>
+    ({ fahrzeugnummer, marke, modell, kilometer, erstzulassung }));
+  return { status: 200, body: { ...base, auswahl: sameMake.length ? 'marke' : 'bestand',
+    marke: sameMake.length ? car.marke : null, beispiele } };
+}
+
 function tokenString(v) {
   return ' ' + words(v) + ' ';
 }
@@ -443,4 +468,4 @@ async function lookup(focusId, text) {
     return { status: 'bestand_nicht_verifizierbar' };
   }
 }
-module.exports = { tool, listingId, snapshot, readStock, queryStock, lookup, clarifyScope };
+module.exports = { tool, listingId, snapshot, readStock, queryStock, lookup, publicFacts, clarifyScope };

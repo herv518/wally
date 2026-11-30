@@ -67,7 +67,7 @@ test('real relay transports speech and ignores transcripts across hangup, discon
   });
   for (const ending of ['hangup', 'disconnect', 'upstream-error', 'inventory']) {
     const stock = ending === 'inventory';
-    const { id } = startCall(origin, stock ? {mode:'inventory', currentVehicleId:'20044'} : undefined);
+    const { id } = startCall(origin, {mode:'inventory', currentVehicleId:'20044'});
     const call = getCall(id, origin);
     const connection = once(provider, 'connection');
     const browser = new WebSocket(relayUrl + '/api/rolfi/live?callId=' + id, { origin });
@@ -77,20 +77,16 @@ test('real relay transports speech and ignores transcripts across hangup, discon
     assert.equal(configured.type, 'session.update');
     assert.equal(configured.session.voice, 'rex');
     assert.equal(configured.session.audio.input.transcription, undefined);
-    if (stock) {
-      assert.equal(configured.session.tools.length,1);
-      assert.equal(configured.session.tools[0].name,'fahrzeugbestand');
-    } else {
-      assert.match(configured.session.instructions, /ausschließlich ein Gespräch zur Unterhaltung/);
-      assert.equal(configured.session.tools, undefined);
-    }
+    assert.equal(configured.session.tools.length,1);
+    assert.equal(configured.session.tools[0].name,'fahrzeugbestand');
+    assert.match(configured.session.instructions, /ausschließlich Fragen zum Auto/);
     const ready = next(browser);
     packet(peer, { type: 'session.updated' });
     assert.equal((await ready).type, 'ready');
     if (ending === 'hangup' || stock) {
       const greeting = await next(peer);
       assert.equal(greeting.type, 'response.create');
-      assert.match(greeting.response.instructions, /KI-Gesprächspartner/);
+      assert.match(greeting.response.instructions, /KI-Fahrzeugberater/);
       assert.doesNotMatch(greeting.response.instructions, /Notiz|weiterleit/i);
     }
 

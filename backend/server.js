@@ -2271,7 +2271,7 @@ const server = http.createServer(async (req, res) => {
           });
         }
         : null;
-      const instructions = call ? rolfiCalls.ENTERTAINMENT_INSTRUCTIONS : mergedInstructions;
+      const instructions = call ? rolfiCalls.INVENTORY_INSTRUCTIONS : mergedInstructions;
       if (!canRespond()) return;
       if (call?.lifetime.signal.aborted) {
         sendJson(res, 404, { error: 'Rolfi-Gespräch ist bereits beendet.' }, origin);
@@ -2404,8 +2404,8 @@ const server = http.createServer(async (req, res) => {
     if (url.searchParams.get('source') === 'key2drive') {
       res.setHeader('Cache-Control', 'no-store');
       try {
-        const stock = await rolfiInventory.readStock();
-        sendJson(res, 200, { source: 'key2drive', stand: stock.stand, anzahl: stock.rows.length }, origin);
+        const result = await rolfiInventory.publicFacts(url.searchParams);
+        sendJson(res, result.status, result.body, origin);
       } catch {
         sendJson(res, 503, { source: 'key2drive', error: 'Der aktuelle Fahrzeugbestand lässt sich gerade nicht bestätigen.' }, origin);
       }

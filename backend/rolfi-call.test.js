@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanConsultationReply, startCall, getCall, endCall } = require('./rolfi-call');
+const { cleanConsultationReply, startCall, getCall } = require('./rolfi-call');
 
 test('a factual answer ends after the fact across common handoff variants', () => {
   for (const ending of [
@@ -29,22 +29,14 @@ test('provider segment annotations never repeat or swallow the actual fact', () 
   assert.equal(cleanConsultationReply(tagged), fact);
 });
 
-test('entertainment calls accept no listing or contact handoff, even on repeated hangup', t => {
+test('legacy, missing and unknown modes cannot open a Rolfi call', t => {
   const network = t.mock.method(globalThis, 'fetch', async () => { throw Error('Unexpected outbound request'); });
   const origin = 'https://key2drive.de';
-  for (let i = 0; i < 105; i++) {
-    const { id, status, mode } = startCall(origin, '20044');
-    assert.equal(status, 200);
-    assert.equal(mode, 'entertainment');
-    const call = getCall(id, origin);
-    assert.ok(call);
-    assert.equal(getCall(id, 'https://example.org'), null);
-    assert.equal(call.messages, undefined);
-    assert.equal(call.listing, undefined);
-    endCall(call);
-    endCall(call);
-    assert.equal(call.lifetime.signal.aborted, true);
-    assert.equal(getCall(id, origin), null);
+  for (const request of [{}, undefined, null, '20044', { mode: 'entertainment' }, { mode: 'unknown' }]) {
+    const result = startCall(origin, request);
+    assert.equal(result.status, 410);
+    assert.equal(result.id, undefined);
+    assert.equal(getCall(result.id, origin), null);
   }
   assert.equal(network.mock.callCount(), 0);
 });

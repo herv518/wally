@@ -18,7 +18,7 @@ function upgrade(req, socket, head, url, originAllowed) {
   const call = origin && originAllowed(origin) && calls.getCall(url.searchParams.get('callId'), origin);
   const key = process.env.XAI_API_KEY;
   let status;
-  if (!call) status = '403 Forbidden';
+  if (call?.mode !== 'inventory') status = '403 Forbidden';
   else if (live.has(call)) status = '409 Conflict';
   else if (!key) status = '503 Service Unavailable';
   if (status) {
@@ -164,9 +164,7 @@ function connect(call, client, key) {
     if (closed || call.liveGreeted || userSpeaking || current) return;
     call.liveGreeted = true;
     send(upstream, { type: 'response.create', response: {
-      instructions: call.mode === 'inventory'
-        ? 'Begrüßen Sie Ihr Gegenüber genau einmal kurz als Rolfi, den KI-Gesprächspartner von Rolf Automobile. Bieten Sie Fragen zu den Autos an und warten Sie. Zur allgemeinen Begrüßung kein Werkzeug aufrufen.'
-        : 'Begrüßen Sie Ihr Gegenüber genau einmal mit diesen Worten: „Hallo, ich bin Rolfi, der KI-Gesprächspartner von Rolf Automobile. Worüber möchten Sie plaudern?“ Warten Sie dann still.'
+      instructions: 'Begrüßen Sie Ihr Gegenüber genau einmal kurz als Rolfi, den KI-Fahrzeugberater von Rolf Automobile. Bieten Sie Fragen zu den Autos an und warten Sie. Zur allgemeinen Begrüßung kein Werkzeug aufrufen.'
     } });
   }
 
@@ -213,8 +211,7 @@ function connect(call, client, key) {
     try {
       if (closed) return;
       send(upstream, { type: 'session.update', session: {
-        voice: 'rex', instructions: call.mode === 'inventory' ? calls.INVENTORY_INSTRUCTIONS : calls.ENTERTAINMENT_INSTRUCTIONS,
-        ...(call.mode === 'inventory' ? { tools: [inventory.tool] } : {}),
+        voice: 'rex', instructions: calls.INVENTORY_INSTRUCTIONS, tools: [inventory.tool],
         reasoning: { effort: 'none' },
         replace: { 'Das Wort ist an Ihnen': ' ', 'Das Wort liegt bei Ihnen': ' ' },
         turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 570 },
