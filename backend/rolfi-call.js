@@ -19,6 +19,21 @@ function getCall(id, origin) {
   return call && call.origin === origin && call.expiresAt > Date.now() ? call : null;
 }
 
+function hasAudibleInput(pcmBase64) {
+  const pcm = Buffer.from(pcmBase64, 'base64');
+  // Ignore silence and very low-level noise, but keep short or quiet speech.
+  const minimumLevel = 96;
+  const minimumSamples = 480;
+  let audibleSamples = 0;
+  for (let offset = 0; offset + 1 < pcm.length; offset += 2) {
+    if (Math.abs(pcm.readInt16LE(offset)) >= minimumLevel) {
+      audibleSamples += 1;
+      if (audibleSamples >= minimumSamples) return true;
+    }
+  }
+  return false;
+}
+
 function addMessage(call, role, text) {
   if (text && !call.finish && call.messages.length < 48) {
     call.messages.push({ role, content: text.slice(0, 800) });
@@ -83,4 +98,4 @@ function finishCall(call, id, apiKey) {
   return call.finish;
 }
 
-module.exports = { startCall, getCall, addMessage, finishCall };
+module.exports = { startCall, getCall, hasAudibleInput, addMessage, finishCall };

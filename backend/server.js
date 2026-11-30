@@ -2145,6 +2145,11 @@ const server = http.createServer(async (req, res) => {
         diagDecodeMs = elapsedMs(decodeStartNs);
         pcmBase64 = pcm.toString('base64');
       }
+      if (call && !rolfiCalls.hasAudibleInput(pcmBase64)) {
+        if (canRespond()) sendJson(res, 200, { turnId, transcript: '', text: '', audioBase64: '' }, origin);
+        commitDiag('ok');
+        return;
+      }
       const quickReplyFromTranscript = call
         ? (transcript) => { rolfiCalls.addMessage(call, 'user', transcript); return ''; }
         : WALLY_FAST_TRANSCRIPT_MODE && !key2driveVoice
