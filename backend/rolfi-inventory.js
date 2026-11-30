@@ -2,6 +2,7 @@
 
 const CATALOG_URL = 'https://key2drive.de/api/catalog';
 const CACHE_MS = 60_000;
+const FETCH_TIMEOUT_MS = 7_500;
 const MAX_RETURNED = 4;
 const LISTING_ID = /^\d{1,12}$/;
 const clarifyScope = Object.freeze({
@@ -284,7 +285,9 @@ function snapshot(payload) {
   )
     throw Error('Incomplete public inventory');
   const at = Date.parse(payload.generated_at);
-  if (!Number.isFinite(at) || at < Date.now() - 5 * 60_000 || at > Date.now() + 60_000)
+  const age = Date.now() - at;
+  // A source snapshot may cross the refresh boundary while its response is in flight.
+  if (!Number.isFinite(age) || age > CACHE_MS + FETCH_TIMEOUT_MS || age < -FETCH_TIMEOUT_MS)
     throw Error('Unconfirmed inventory time');
   const rows = payload.items.map((row) => {
     if (row?.source !== 'rolf-automobile-live' || !listingId(row.id)) throw Error('Unconfirmed listing');
@@ -299,10 +302,11 @@ async function readStock() {
   if (cache && Date.now() < cache.expires) return cache.data;
   if (!pending) {
     pending = (async () => {
-      const res = await fetch(CATALOG_URL, { redirect: 'error', signal: AbortSignal.timeout(7500) });
+      const res = await fetch(CATALOG_URL, { redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!res.ok) throw Error('Inventory unavailable');
       const data = snapshot(await res.json());
-      cache = { data, expires: Math.min(Date.now() + CACHE_MS, Date.parse(data.stand) + 5 * 60_000) };
+      // The source already caches the catalog. Use its timestamp so a lookup cannot start a second full minute.
+      cache = { data, expires: Math.min(Date.now(), Date.parse(data.stand)) + CACHE_MS };
       return data;
     })().finally(() => {
       pending = null;

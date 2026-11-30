@@ -64,8 +64,10 @@ Bisherige Aufrufe mit leerem Startobjekt behalten den Unterhaltungsmodus.
 Für konkrete Angebote erhält das Sprachmodell ein rein lesendes Werkzeug. Der Server
 holt den vollständigen öffentlichen `https://key2drive.de/api/catalog` mit einer festen
 GET-Anfrage, die keine Nutzerworte, Inserats- oder Sitzungsnummer enthält.
-Aus dem Ergebnis bleiben im geteilten RAM-Cache bis zu 60 Sekunden ausschließlich
-ausgewählte Inseratsdaten. Der Server verwirft als veraltet, fehlerhaft oder unvollständig
+Rolfi verwendet ausgewählte Inseratsdaten bis zu 60 Sekunden ab dem Zeitstempel des
+öffentlichen Katalogs erneut. Bei der nächsten Fahrzeugfrage lädt er den Bestand neu,
+auch im laufenden Gespräch. Neu veröffentlichte Inserate werden damit auffindbar,
+zurückgezogene Inserate verschwinden aus der Auskunft. Der Server verwirft als veraltet, fehlerhaft oder unvollständig
 gekennzeichnete Ergebnisse. Bei Fahrzeugfragen liefert das Werkzeug belegte Einzelangaben,
 Trefferzahlen oder maximal vier Beispiele pro Abfrage. Je nach Modellanfrage berücksichtigt
 es nur bestätigte Merkmale. Fehlt ein belegter Preis, verweist Rolfi auf das verlinkte Originalinserat.
