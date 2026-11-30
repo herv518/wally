@@ -74,6 +74,10 @@ es nur bestätigte Merkmale. Fehlt ein belegter Preis, verweist Rolfi auf das ve
 Der eigene Bestandsdienst erstellt keine Gesprächsnotiz, versendet keine Nachricht und schreibt keine
 Suchanfragen in seine Protokolle.
 
+Der öffentliche Abruf `GET /api/inventory?source=key2drive` liefert den Zeitstempel
+und die Anzahl aus derselben Quelle, bei einer Störung HTTP 503. Dieser Abruf
+benötigt weder eine Sprachsitzung noch einen xAI-Aufruf.
+
 ### Allgemeine Sprachroute
 
 - `POST /api/xai/turn`

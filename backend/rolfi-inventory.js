@@ -443,4 +443,4 @@ async function lookup(focusId, text) {
     return { status: 'bestand_nicht_verifizierbar' };
   }
 }
-module.exports = { tool, listingId, snapshot, queryStock, lookup, clarifyScope };
+module.exports = { tool, listingId, snapshot, readStock, queryStock, lookup, clarifyScope };

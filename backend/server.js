@@ -46,6 +46,7 @@ function loadEnvFile(filePath) {
 loadEnvFile(path.join(__dirname, '.env'));
 const rolfiCalls = require('./rolfi-call');
 const rolfiLive = require('./rolfi-live');
+const rolfiInventory = require('./rolfi-inventory');
 
 const ROOT = path.resolve(__dirname, '..');
 const FRONTEND_ROOT = path.join(ROOT, 'frontend');
@@ -2400,6 +2401,16 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/inventory') {
+    if (url.searchParams.get('source') === 'key2drive') {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const stock = await rolfiInventory.readStock();
+        sendJson(res, 200, { source: 'key2drive', stand: stock.stand, anzahl: stock.rows.length }, origin);
+      } catch {
+        sendJson(res, 503, { source: 'key2drive', error: 'Der aktuelle Fahrzeugbestand lässt sich gerade nicht bestätigen.' }, origin);
+      }
+      return;
+    }
     const vehicleProfiles = loadInventoryProfiles();
     sendJson(res, 200, {
       ok: true,
