@@ -23,7 +23,7 @@ const instructions = 'Nur wenn der Kunde ausdrücklich einen Rückruf durch das 
 
 function configured() {
   return process.env.ROLFI_NOTE_ENABLED === 'true' &&
-    Boolean(process.env.ROLFI_REPORT_URL && process.env.ROLFI_REPORT_TOKEN);
+    Boolean(process.env.ROLFI_NOTE_URL && process.env.ROLFI_NOTE_TOKEN);
 }
 
 async function propose(call, raw, isCurrent) {
@@ -75,9 +75,9 @@ async function review(call, request) {
     vehicle_reference: vehicle?.id || '', interested_vehicle: vehicle?.label || '' };
   note.delivery = (async () => {
     try {
-      const result = await fetch(process.env.ROLFI_REPORT_URL, {
+      const result = await fetch(process.env.ROLFI_NOTE_URL, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
-        headers: { authorization: 'Bearer ' + process.env.ROLFI_REPORT_TOKEN, 'content-type': 'application/json' },
+        headers: { authorization: 'Bearer ' + process.env.ROLFI_NOTE_TOKEN, 'content-type': 'application/json' },
         body: JSON.stringify({ id: note.draft.id, report })
       });
       if (result.ok && (await result.json()).sent === true) {
