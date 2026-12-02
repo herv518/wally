@@ -45,6 +45,7 @@ function loadEnvFile(filePath) {
 }
 loadEnvFile(path.join(__dirname, '.env'));
 const rolfiCalls = require('./rolfi-call');
+const rolfiNotes = require('./rolfi-note');
 const rolfiLive = require('./rolfi-live');
 const rolfiInventory = require('./rolfi-inventory');
 const rolfiAudio = require('./rolfi-vehicle-audio');
@@ -2138,6 +2139,19 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, status, result, origin);
     } catch (_) {
       sendJson(res, 400, { error: 'Ungültige Gesprächsanfrage.' }, origin);
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/rolfi/note') {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const request = await readJson(req);
+      const call = origin && ALLOWED_ORIGINS.length ? rolfiCalls.getCall(request.id, origin) : null;
+      const { status, sent } = await rolfiNotes.review(call, request);
+      sendJson(res, status, { sent }, origin);
+    } catch {
+      sendJson(res, 400, { sent: false }, origin);
     }
     return;
   }

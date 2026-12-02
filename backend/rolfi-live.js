@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 const calls = require('./rolfi-call');
 const inventory = require('./rolfi-inventory');
+const notes = require('./rolfi-note');
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
 const live = new WeakSet();
@@ -114,12 +115,19 @@ function connect(call, client, key) {
       });
     }
     if (!batch.size) return;
+    const isCurrent = () => !closed && !userSpeaking && !voiceResponse.interrupted && voiceResponse.turn === customerTurn;
     const results = await Promise.all([...batch.values()].map(async item => {
       let result = { status: 'abgebrochen' };
       if (item.name === inventory.tool.name && response.status === 'completed') {
         result = clarificationTurn === voiceResponse.turn
           ? inventory.clarifyScope
           : await inventory.lookup(call.vehicleId, item.arguments);
+      } else if (item.name === notes.tool.name && response.status === 'completed' && isCurrent()) {
+        const draft = await notes.propose(call, item.arguments, isCurrent);
+        if (draft) {
+          send(client, { type: 'note_draft', draft });
+          result = { status: 'entwurf_im_browser' };
+        }
       }
       return { callId: item.call_id, result };
     }));
@@ -132,7 +140,7 @@ function connect(call, client, key) {
         type: 'function_call_output', call_id: callId, output: JSON.stringify(output)
       } });
     }
-    if (!closed && response.status === 'completed' && !userSpeaking && !voiceResponse.interrupted && voiceResponse.turn === customerTurn) {
+    if (response.status === 'completed' && isCurrent()) {
       const message = { type: 'response.create' };
       if (needsClarification) message.response = {
         instructions: 'Fragen Sie nur „Welche Fahrzeuge meinen Sie?“ und warten Sie auf die Antwort. Raten Sie weder Gesamtbestand noch Marke, Modell oder Antrieb. Kein weiteres Werkzeug aufrufen.'
@@ -210,8 +218,12 @@ function connect(call, client, key) {
   upstream.on('open', () => {
     try {
       if (closed) return;
+      const instructions = call.noteReview
+        ? calls.VEHICLE_INSTRUCTIONS + '\n' +
+          'Nur Fahrzeugmerkmale als Argumente der Bestandssuche verwenden. Keine persönlichen Angaben wiederholen. ' + notes.instructions
+        : calls.INVENTORY_INSTRUCTIONS;
       send(upstream, { type: 'session.update', session: {
-        voice: 'rex', instructions: calls.INVENTORY_INSTRUCTIONS, tools: [inventory.tool],
+        voice: 'rex', instructions, tools: call.noteReview ? [inventory.tool, notes.tool] : [inventory.tool],
         reasoning: { effort: 'none' },
         replace: { 'Das Wort ist an Ihnen': ' ', 'Das Wort liegt bei Ihnen': ' ' },
         turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 570 },
