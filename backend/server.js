@@ -57,6 +57,7 @@ const MD_ROOT = path.join(ROOT, 'wally', 'md');
 const INVENTORY_FILE = process.env.WALLY_INVENTORY_FILE || path.resolve(ROOT, '..', 'public', 'data', 'wally_inventory.json');
 const PORT = Number(process.env.PORT || 8080);
 const HOST = String(process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
+const DIAGNOSTICS_TOKEN = String(process.env.WALLY_DIAGNOSTICS_TOKEN || '').trim();
 const MAX_JSON_BYTES = 30 * 1024 * 1024;
 const FFMPEG_BIN = process.env.FFMPEG_BIN || ffmpegStatic || '/opt/homebrew/bin/ffmpeg';
 const WALLY_SMOKE_MODE = String(process.env.WALLY_SMOKE_MODE || '').trim() === '1';
@@ -2393,42 +2394,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/health') {
-    const hasXaiKey = !!String(process.env.XAI_API_KEY || '').trim();
-    const hasOpenAiKey = !!String(process.env.OPENAI_API_KEY || '').trim();
-    const diag = buildDiagnosticsSnapshot(1);
-    const lastTurn = diag.latest.length ? diag.latest[diag.latest.length - 1] : null;
-    sendJson(res, 200, {
-      ok: true,
-      service: 'wally-backend',
-      ts: new Date().toISOString(),
-      uptimeSec: Math.round(process.uptime()),
-      apiKeyConfigured: hasXaiKey || hasOpenAiKey,
-      apiProvider: hasXaiKey ? 'xai' : (hasOpenAiKey ? 'openai-fallback' : 'none'),
-      xaiModel: XAI_MODEL || 'default',
-      xaiStreamAudio: XAI_STREAM_AUDIO,
-      fastTranscriptMode: WALLY_FAST_TRANSCRIPT_MODE,
-      xaiTurnTimeoutMs: XAI_TURN_TIMEOUT_MS,
-      realtimeSessions: realtimeSessions.size,
-      diag: {
-        count: diag.count,
-        okCount: diag.okCount,
-        errorCount: diag.errorCount,
-        p95TotalMs: diag.summary.totalMs.p95,
-        p95XaiMs: diag.summary.xaiMs.p95,
-        lastTurn: lastTurn ? {
-          ts: lastTurn.ts,
-          status: lastTurn.status,
-          totalMs: lastTurn.totalMs,
-          recordMs: lastTurn.recordMs,
-          decodeMs: lastTurn.decodeMs,
-          xaiMs: lastTurn.xaiMs
-        } : null
-      }
-    }, origin);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    sendJson(res, 200, { ok: true }, origin);
     return;
   }
 
   if (req.method === 'GET' && url.pathname === '/api/diag') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const supplied = Buffer.from(req.headers.authorization || '');
+    const expected = Buffer.from(`Bearer ${DIAGNOSTICS_TOKEN}`);
+    if (!DIAGNOSTICS_TOKEN || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+      sendJson(res, 404, { error: 'Not found' }, origin);
+      return;
+    }
+
     const limit = Number(url.searchParams.get('limit') || 30);
     sendJson(res, 200, {
       ok: true,
